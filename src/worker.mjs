@@ -126,6 +126,17 @@ function appendPlanCookies(headers, cookies, { isSecureContext }) {
   }
 }
 
+// Baseline HTTP security headers for Worker-generated responses.
+const CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+function applySecurityHeaders(headers) {
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "no-referrer");
+  headers.set("x-frame-options", "DENY");
+  headers.set("content-security-policy", CONTENT_SECURITY_POLICY);
+}
+
 /**
  * Build a Worker Response from a Rust HTTP plan.
  *
@@ -146,6 +157,10 @@ function responseFromPlan(plan, { isSecureContext }) {
     headers.set("location", plan.location);
   }
 
+  headers.set("cache-control", "no-store");
+  headers.set("vary", "Cookie, x-timezone, HX-Request");
+  applySecurityHeaders(headers);
+
   // Keep clock_tz readable for timezone bootstrap while hardening theme cookie.
   appendPlanCookies(headers, plan.set_cookies, { isSecureContext });
 
@@ -165,72 +180,96 @@ function responseFromPlan(plan, { isSecureContext }) {
  */
 function createSseResponse({ once, signal, timeZone, setCookies, isSecureContext }) {
   let intervalId = null;
+  let closed = false;
+  let onAbort = null;
+
+  const cleanup = () => {
+    closed = true;
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+      onAbort = null;
+    }
+  };
+
+  const closeStream = (controller) => {
+    cleanup();
+    try {
+      controller.close();
+    } catch {
+      // Ignore already-closed or cancelled stream controller errors.
+    }
+  };
 
   const stream = new ReadableStream({
     start(controller) {
       const writeEvent = () => {
+        if (closed) {
+          return;
+        }
+
         // Use host time source for cadence; Rust converts to timezone and formats
         // the payload content.
         const unixSeconds = currentUnixSeconds();
         const rawRendered = typed_render_sse(unixSeconds, timeZone ?? "");
         const rendered = parseJson(rawRendered);
-        if (!isRenderPayload(rendered)) {
-          controller.enqueue(encoder.encode("event: error\ndata: invalid sse payload\n\n"));
+        const valid = isRenderPayload(rendered);
+        const payload = valid
+          ? rendered.body
+          : "event: error\ndata: invalid sse payload\n\n";
+
+        try {
+          controller.enqueue(encoder.encode(payload));
+        } catch {
+          cleanup();
           return;
         }
-        controller.enqueue(encoder.encode(rendered.body));
-      };
 
-      const cleanup = () => {
-        if (intervalId !== null) {
-          clearInterval(intervalId);
-          intervalId = null;
+        if (!valid || rendered.status !== 200) {
+          closeStream(controller);
         }
       };
+
+      // Request abort must terminate stream/timer from the host side.
+      if (signal) {
+        if (signal.aborted) {
+          closeStream(controller);
+          return;
+        }
+
+        onAbort = () => {
+          closeStream(controller);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
 
       // Emit immediately so clients get first event on connect.
       writeEvent();
 
       // once=1 behavior is planned in Rust; host enforces stream close.
-      if (once) {
-        controller.close();
+      if (once || closed) {
+        closeStream(controller);
         return;
       }
 
       // Keep live stream cadence at one event per second.
       intervalId = setInterval(writeEvent, 1000);
-
-      // Request abort must terminate stream/timer from the host side.
-      if (signal) {
-        if (signal.aborted) {
-          cleanup();
-          controller.close();
-          return;
-        }
-
-        signal.addEventListener(
-          "abort",
-          () => {
-            cleanup();
-            controller.close();
-          },
-          { once: true },
-        );
-      }
     },
     cancel() {
       // Client disconnect cleanup.
-      if (intervalId !== null) {
-        clearInterval(intervalId);
-        intervalId = null;
-      }
+      cleanup();
     },
   });
 
   const headers = new Headers({
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache, no-transform",
-    connection: "keep-alive",
+    vary: "Cookie, x-timezone",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
   });
 
   // Rust provides cookie directives; host emits hardened cookies on handshake.
@@ -302,9 +341,14 @@ export default {
       });
     }
 
-    // Preserve existing fallback behavior: if planned response is 404, let ASSETS
-    // try to satisfy the request before returning Rust-planned not-found.
-    if (plan.status === 404 && env.ASSETS) {
+    // Allow explicit root/canonical static asset paths (/favicon.ico and
+    // Cloudflare ASSETS canonical /vendor/* redirects) on GET/HEAD only.
+    if (
+      plan.status === 404 &&
+      env.ASSETS &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      (url.pathname === "/favicon.ico" || url.pathname.startsWith("/vendor/"))
+    ) {
       const assetResponse = await env.ASSETS.fetch(request);
       if (assetResponse.status !== 404) {
         return assetResponse;

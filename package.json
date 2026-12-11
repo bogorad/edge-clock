@@ -1,6 +1,7 @@
 {
   "name": "edge-clock",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "Server-rendered HTMX/SSE clock powered by Rust WebAssembly",
   "packageManager": "pnpm@10.28.0",

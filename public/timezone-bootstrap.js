@@ -32,13 +32,14 @@
     return;
   }
 
-  if (queryTimeZone !== browserTimeZone && cookieTimeZone !== browserTimeZone) {
+  if (!queryTimeZone && cookieTimeZone !== browserTimeZone) {
     url.searchParams.set(QUERY_PARAM_NAME, browserTimeZone);
     window.location.replace(url.toString());
   }
 
   function readCookie(cookieName) {
     const cookies = document.cookie ? document.cookie.split(";") : [];
+    let matchedValue = null;
 
     for (const cookieEntry of cookies) {
       const separatorIndex = cookieEntry.indexOf("=");
@@ -53,12 +54,12 @@
 
       const rawValue = cookieEntry.slice(separatorIndex + 1);
       try {
-        return decodeURIComponent(rawValue);
+        matchedValue = decodeURIComponent(rawValue);
       } catch {
-        return null;
+        matchedValue = null;
       }
     }
 
-    return null;
+    return matchedValue;
   }
 })();

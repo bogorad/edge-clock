@@ -199,10 +199,53 @@ h1 {
   margin-top: 1rem;
   color: var(--muted);
   font-size: 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
 }
 
 .footer p {
   margin: 0;
+}
+
+.github-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 54%);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+  padding: 0.38rem 0.8rem;
+  white-space: nowrap;
+  transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+#page-root[data-theme="dark"] .github-link {
+  background: rgb(24 24 37 / 72%);
+}
+
+.github-link:hover,
+.github-link:focus-visible {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  background: rgb(255 255 255 / 72%);
+}
+
+#page-root[data-theme="dark"] .github-link:hover,
+#page-root[data-theme="dark"] .github-link:focus-visible {
+  background: rgb(17 17 27 / 82%);
+}
+
+.github-icon {
+  flex-shrink: 0;
+  display: block;
 }
 
 @media (min-width: 700px) {
@@ -239,5 +282,10 @@ h1 {
 
   .theme-form {
     width: 100%;
+  }
+
+  .github-link {
+    width: 100%;
+    justify-content: center;
   }
 }

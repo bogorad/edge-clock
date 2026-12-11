@@ -25,8 +25,9 @@ Primary parent: none. Owned children: none.
   tool inputs. [Cargo.toml](../../rust/clock-wasm/Cargo.toml) and
   [Cargo.lock](../../rust/clock-wasm/Cargo.lock) own Rust dependencies.
 - [Rust source](../../rust/clock-wasm/src/lib.rs) owns request planning,
-  rendering, and cookie decisions. [The Worker adapter](../../src/worker.mjs)
-  owns host response objects, asset access, and SSE transport.
+  rendering (embedding [templates/index.html](../../templates/index.html)), and
+  cookie decisions. [The Worker adapter](../../src/worker.mjs) owns host
+  response objects, security/cache headers, asset access, and SSE transport.
 - [README.md](../../README.md) is the operator entrypoint.
   [The Emscripten reference](../bindgen/emscripten.md) explains the binding
   boundary.

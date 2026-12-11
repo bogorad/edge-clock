@@ -82,14 +82,21 @@ reject_pattern() {
 }
 
 request() {
-  local method=$2 path=$3
+  local method=$2 path=$3 output_target
+  local -a method_args=(--request "$method")
   request_label=$1
   shift 3
   headers="$work_dir/$request_label.headers"
   body="$work_dir/$request_label.body"
+  output_target=$body
+  if [[ "$method" == HEAD ]]; then
+    method_args=(--head)
+    : >"$body"
+    output_target=/dev/null
+  fi
   response_code=$(curl --disable --silent --show-error --noproxy '*' \
     --proto '=http' --connect-timeout 2 --max-time 10 \
-    --request "$method" --dump-header "$headers" --output "$body" \
+    "${method_args[@]}" --dump-header "$headers" --output "$output_target" \
     --write-out '%{http_code}' "$@" "$base_url$path") ||
     fail "$request_label: HTTP request failed"
 }
@@ -261,6 +268,17 @@ worker_flows() {
   require_pattern 'id="page-root" data-theme="light"' "$body" 'wrong default theme'
   require_pattern 'hx-post="/theme\?theme=dark"' "$body" 'missing HTMX theme action'
   require_pattern 'sse-connect="/clock-stream"' "$body" 'missing SSE connection'
+  require_pattern 'class="github-link"' "$body" 'missing GitHub footer link'
+  require_pattern 'Source on GitHub' "$body" 'missing GitHub footer label'
+  reject_pattern 'Powered by' "$body" 'stale Powered by text still present'
+  require_pattern '^cache-control: no-store([[:space:]]|$)' "$headers" 'missing cache-control no-store'
+  require_pattern '^x-content-type-options: nosniff([[:space:]]|$)' "$headers" 'missing nosniff header'
+  require_pattern '^content-security-policy: ' "$headers" 'missing CSP header'
+
+  request home-head HEAD /
+  require_status 200
+  require_pattern '^content-type: text/html([;[:space:]]|$)' "$headers" 'HEAD / missing HTML content type'
+  [[ ! -s "$body" ]] || fail "$request_label: HEAD / returned non-empty body"
 
   request home-cookie GET / --header 'Cookie: clock_theme=dark'
   require_html
@@ -302,12 +320,20 @@ worker_flows() {
   require_status 404
   # ASSETS owns the missing-file body; its status is the stable contract.
 
-  request route-missing GET /not-a-real-route
+  request static-template GET /static/index.html
+  require_status 404
+
+  request unprefixed-style GET /styles.css
+  require_status 404
+
+  request route-missing GET '/not-a-real-route?tz=Asia%2FTokyo'
   require_status 404
   require_pattern '^Not Found$' "$body" 'wrong missing route body'
+  reject_cookie clock_tz
 
   timezone_page tz-trim Asia/Tokyo '/?tz=%20Asia%2FTokyo%20'
   require_cookie clock_tz 'Asia%2FTokyo'
+  require_pattern 'sse-connect="/clock-stream\?tz=Asia%2fTokyo"' "$body" 'SSE connect URL missing resolved timezone'
   timezone_page tz-invalid UTC '/?tz=Mars%2FOlympus'
   reject_cookie clock_tz
   timezone_page tz-header-fallback Europe/Paris '/?tz=Mars%2FOlympus' --header 'x-timezone: Europe/Paris'

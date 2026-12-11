@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-set -u
-set -o pipefail
+set -euo pipefail
 
-if ! export_lines="$(sops -d secrets.yaml | yq -r '. | to_entries[] | "export \(.key)=\(.value|@sh)"')"; then
-  printf 'Failed to load Cloudflare environment from secrets.yaml\n' >&2
-  exit 1
-fi
+env_args=()
+while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+  if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf 'Invalid environment variable name in secrets.yaml: %s\n' "$key" >&2
+    exit 1
+  fi
+  env_args+=("${key}=${value}")
+done < <(
+  sops -d --output-type json secrets.yaml \
+    | jq -j 'to_entries[] | if (.value | type) != "string" then error("non-string secret value for " + .key) else .key, "\u0000", .value, "\u0000" end'
+)
 
-if [ -z "$export_lines" ]; then
+if ((${#env_args[@]} == 0)); then
   printf 'No Cloudflare environment values were loaded from secrets.yaml\n' >&2
   exit 1
 fi
 
-eval "$export_lines"
-
-exec "$@"
+exec env "${env_args[@]}" "$@"
